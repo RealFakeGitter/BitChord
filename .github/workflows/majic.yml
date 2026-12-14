@@ -1,0 +1,49 @@
+name: Majic Android APK
+
+# Builds the fork's signed release APK on a GitHub runner. The upstream
+# workflow (android.yml) builds on every push to main and needs the upstream
+# signing secrets, which a fork does not have; this one runs when asked and
+# signs with the fork's own key.
+on:
+  workflow_dispatch:
+
+jobs:
+  build-majic-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure signing
+        run: |
+          touch local.properties
+          echo "${{ secrets.MAJIC_KEYSTORE_BASE64 }}" | base64 -d > bitchord-majic.jks
+          {
+            echo "storeFile=bitchord-majic.jks"
+            echo "storePassword=${{ secrets.MAJIC_KEYSTORE_PASSWORD }}"
+            echo "keyAlias=majic"
+            echo "keyPassword=${{ secrets.MAJIC_KEYSTORE_PASSWORD }}"
+          } > keystore.properties
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build prod release APK
+        run: ./gradlew :app:assembleProdRelease --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitchord-majic-apk
+          path: app/build/outputs/apk/prod/release/*.apk
+          if-no-files-found: error

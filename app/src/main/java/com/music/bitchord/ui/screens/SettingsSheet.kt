@@ -161,6 +161,7 @@ import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.download.DownloadFolder
 import com.music.bitchord.data.settings.OutputPcmMode
 import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.playback.AudioOutputStatus
@@ -301,6 +302,7 @@ fun SettingsScreen(
     val downloadQuality by AppSettings.downloadQuality.collectAsStateWithLifecycle()
     val wifiOnlyDownloads by AppSettings.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val exportDownloads by AppSettings.exportDownloads.collectAsStateWithLifecycle()
+    val downloadFolderPath by AppSettings.downloadFolderPath.collectAsStateWithLifecycle()
     val syncDownloadedPlaylists by AppSettings.syncDownloadedPlaylists.collectAsStateWithLifecycle()
     val downloadLikedSongs by AppSettings.downloadLikedSongs.collectAsStateWithLifecycle()
     val stopOnTaskRemoved by AppSettings.stopOnTaskRemoved.collectAsStateWithLifecycle()
@@ -388,6 +390,18 @@ fun SettingsScreen(
             )
         }
         AppSettings.setLocalMusicFolderUri(folder.toString())
+    }
+    // Downloads need a path, not a grant, so the picked tree is turned back into
+    // one and the app asks for all-files access separately — the picker's own
+    // grant would not survive into the File-based writer.
+    var downloadFolderNeedsAccess by remember { mutableStateOf(false) }
+    val downloadFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { folder ->
+        if (folder == null) return@rememberLauncherForActivityResult
+        val path = DownloadFolder.pathOfTreeUri(folder) ?: return@rememberLauncherForActivityResult
+        AppSettings.setDownloadFolderPath(path)
+        downloadFolderNeedsAccess = !DownloadFolder.hasAllFilesAccess()
     }
 
     /**
@@ -652,13 +666,36 @@ fun SettingsScreen(
                 )
             }
             val exportDownloadsTitle = stringResource(R.string.export_compatible_downloads)
-            row(exportDownloadsTitle, "music folder") {
-                SettingsSubRow(
-                    title = exportDownloadsTitle,
-                    checked = exportDownloads,
-                    onCheckedChange = AppSettings::setExportDownloads,
-                    subtitle = "Music/BitChord".takeIf { exportDownloads },
+            val downloadFolderTitle = stringResource(R.string.download_folder)
+            row(downloadFolderTitle, "folder", "storage", "sdcard", "external") {
+                SettingsRow(
+                    icon = SfIcons.Folder,
+                    title = downloadFolderTitle,
+                    subtitle = DownloadFolder.label(),
+                    onClick = { downloadFolderPicker.launch(null) },
                 )
+            }
+            if (downloadFolderPath.isNotBlank()) {
+                val resetDownloadFolderTitle = stringResource(R.string.download_folder_reset)
+                row(resetDownloadFolderTitle, "app storage", "default", "folder") {
+                    SettingsRow(
+                        icon = SfIcons.Download,
+                        title = resetDownloadFolderTitle,
+                        subtitle = stringResource(R.string.download_folder_reset_subtitle),
+                        onClick = { AppSettings.setDownloadFolderPath("") },
+                    )
+                }
+            } else {
+                // The fixed Music/BitChord export, offered only while a folder
+                // of the user's own is not what downloads are governed by.
+                row(exportDownloadsTitle, "music folder") {
+                    SettingsSubRow(
+                        title = exportDownloadsTitle,
+                        checked = exportDownloads,
+                        onCheckedChange = AppSettings::setExportDownloads,
+                        subtitle = "Music/BitChord".takeIf { exportDownloads },
+                    )
+                }
             }
             val syncPlaylistsTitle = stringResource(R.string.sync_downloaded_playlists)
             row(syncPlaylistsTitle, "playlist", "new songs", "background", "automatic") {
@@ -2064,6 +2101,39 @@ fun SettingsScreen(
                 .padding(top = 24.dp, bottom = 8.dp),
         )
         }
+    }
+
+    // The folder is remembered either way — it is where the user said the music
+    // goes — but without the grant nothing can be written into it, so this is
+    // the moment to send them to the one switch Android keeps off the app's own
+    // screen.
+    if (downloadFolderNeedsAccess && downloadFolderPath.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { downloadFolderNeedsAccess = false },
+            title = { Text(stringResource(R.string.download_folder_access_title)) },
+            text = { Text(stringResource(R.string.download_folder_access_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    downloadFolderNeedsAccess = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val page = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                            .setData(Uri.parse("package:${context.packageName}"))
+                        runCatching { context.startActivity(page) }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                            }
+                        }
+                    }
+                }) {
+                    Text(stringResource(R.string.download_folder_access_grant))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { downloadFolderNeedsAccess = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 
     // Everything in the Cached songs folder goes with it, so say so first.

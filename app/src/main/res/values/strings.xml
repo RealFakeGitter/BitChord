@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">BitChord</string>
+    <string name="app_name">BitChord Majic</string>
     <string name="playback_channel_name">Now playing</string>
     <string name="download_channel_name">Downloads</string>
     <string name="download_channel_description">Songs being saved to your Music folder</string>
@@ -1121,6 +1121,13 @@
     <string name="miscellaneous_footer">When enabled, closing the app from the recent apps screen will also stop music playback.</string>
 
     <string name="export_compatible_downloads">Export compatible downloads</string>
+    <string name="download_folder">Download folder</string>
+    <string name="download_folder_reset">Use app storage</string>
+    <string name="download_folder_reset_subtitle">Downloads go back to this app\'s private folder</string>
+    <string name="download_folder_access_title">Allow all files access</string>
+    <string name="download_folder_access_body">BitChord saves into the folder you picked only with all-files access. Tap Grant and turn it on for BitChord, then come back — downloads already in the folder stay playable.</string>
+    <string name="download_folder_access_grant">Grant</string>
+    <string name="download_folder_blocked">All files access is off, so downloads can\'t be written to %1$s</string>
     <string name="sync_downloaded_playlists">Keep playlists updated</string>
     <string name="sync_downloaded_playlists_subtitle">Checks twice a day and downloads songs newly added to your downloaded playlists</string>
     <string name="download_liked_songs">Download liked songs</string>

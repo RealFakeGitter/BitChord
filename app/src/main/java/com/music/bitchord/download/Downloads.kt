@@ -518,6 +518,8 @@ object Downloads {
     fun isMissingLocalFile(uriString: String): Boolean {
         if (!uriString.startsWith("file://")) return false
         val path = runCatching { uriString.toUri().path }.getOrNull() ?: return false
+        // As in [DownloadStore.exists]: no access is not the same as no file.
+        if (blockedDownloadPath(path)) return false
         return !File(path).exists()
     }
 

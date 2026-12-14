@@ -288,6 +288,21 @@ object AppSettings {
     val exportDownloads = MutableStateFlow(false)
 
     /**
+     * A folder of the user's own for downloads, as a filesystem path.
+     *
+     * Empty (the default) keeps the behaviour above: private storage, or the
+     * shared Music folder when [exportDownloads] is on. Set, it wins over both
+     * and every new download is written straight there, where a file manager,
+     * another player or a backup tool can reach it without a copy.
+     *
+     * Writing outside this app's own sandbox needs the all-files access this
+     * fork's manifest asks for; see `DownloadFolder`. Kept as a plain path
+     * rather than a SAF tree URI because the download writer, the tagger and
+     * the player all want a [java.io.File], and a tree URI cannot become one.
+     */
+    val downloadFolderPath = MutableStateFlow("")
+
+    /**
      * Check the playlists downloaded whole for newly added songs and download
      * them, in the background. Off by default: it spends data and storage
      * without being asked each time. See [com.music.bitchord.download.PlaylistSync].
@@ -1189,6 +1204,7 @@ object AppSettings {
         downloadQuality.value = readDownloadQuality()
         wifiOnlyDownloads.value = prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, true)
         exportDownloads.value = prefs.getBoolean(KEY_EXPORT_DOWNLOADS, false)
+        downloadFolderPath.value = prefs.getString(KEY_DOWNLOAD_FOLDER_PATH, "").orEmpty()
         syncDownloadedPlaylists.value = prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
         downloadLikedSongs.value = prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
@@ -2172,6 +2188,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_EXPORT_DOWNLOADS, value).apply()
     }
 
+    fun setDownloadFolderPath(value: String) {
+        downloadFolderPath.value = value
+        prefs.edit().putString(KEY_DOWNLOAD_FOLDER_PATH, value).apply()
+    }
+
     fun setSyncDownloadedPlaylists(value: Boolean) {
         syncDownloadedPlaylists.value = value
         prefs.edit().putBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, value).apply()
@@ -2647,6 +2668,7 @@ object AppSettings {
     private const val KEY_QUALITY_DOWNLOAD = "audio_quality_download"
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
     private const val KEY_EXPORT_DOWNLOADS = "export_downloads"
+    private const val KEY_DOWNLOAD_FOLDER_PATH = "download_folder_path"
     private const val KEY_SYNC_DOWNLOADED_PLAYLISTS = "sync_downloaded_playlists"
     private const val KEY_DOWNLOAD_LIKED_SONGS = "download_liked_songs"
     private const val KEY_CROSSFADE = "crossfade_seconds"

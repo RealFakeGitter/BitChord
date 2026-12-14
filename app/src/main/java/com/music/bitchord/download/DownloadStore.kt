@@ -263,14 +263,21 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      * taps download twice gets two copies rather than being told they already
      * have one.
      */
-    fun existing(context: Context, name: String): Uri? =
-        if (!AppSettings.exportDownloads.value) {
+    fun existing(context: Context, name: String): Uri? {
+        // A folder of the user's own is asked first, and exclusively: mixing
+        // two destinations would let the same track be downloaded twice under
+        // two names, which is the one thing this guard exists to prevent.
+        DownloadFolder.chosen()?.let { folder ->
+            return File(folder, name).takeIf { it.exists() }?.let(Uri::fromFile)
+        }
+        return if (!AppSettings.exportDownloads.value) {
             privateFile(context, name).takeIf { it.exists() }?.let(Uri::fromFile)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             mediaStoreEntry(context, name)
         } else {
             legacyFile(name).takeIf { it.exists() }?.let(Uri::fromFile)
         }
+    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun mediaStoreEntry(context: Context, name: String): Uri? = runCatching {
@@ -299,7 +306,14 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      * is what stops the menu offering to delete nothing.
      */
     fun exists(context: Context, uri: Uri): Boolean = runCatching {
-        if (uri.scheme == "file") return uri.path?.let { File(it).exists() } == true
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return@runCatching false
+            // A revoked grant is not a deleted file. Pruning the record here
+            // would take the whole download list with it, and the bytes are
+            // still there the moment all-files access comes back.
+            if (blockedDownloadPath(path)) return@runCatching true
+            return File(path).exists()
+        }
         context.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true
     }.getOrDefault(false)
 
@@ -400,6 +414,18 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      *   download cannot start rather than that it might not finish.
      */
     fun begin(context: Context, name: String, mimeType: String): Pending {
+        val chosen = DownloadFolder.chosen()
+        if (chosen != null) {
+            if (!DownloadFolder.hasAllFilesAccess()) {
+                error("Allow all files access to save into ${chosen.path}")
+            }
+            if (!chosen.exists() && !chosen.mkdirs()) error("Could not create ${chosen.path}")
+            requireFreeSpace(StatFs(chosen.path).availableBytes, MIN_FREE_BYTES)
+            val target = File(chosen, name)
+            val part = File(chosen, ".$name.part")
+            part.delete()
+            return Pending(context, Uri.fromFile(target), name, part = part, target = target)
+        }
         requireFreeSpace(StatFs(freeSpacePath(context)).availableBytes, MIN_FREE_BYTES)
         if (!AppSettings.exportDownloads.value) {
             val target = privateFile(context, name)
@@ -531,7 +557,7 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
     }
 
     private fun freeSpacePath(context: Context): String =
-        if (AppSettings.exportDownloads.value) {
+        DownloadFolder.path() ?: if (AppSettings.exportDownloads.value) {
             @Suppress("DEPRECATION")
             Environment.getExternalStorageDirectory().path
         } else {
@@ -540,4 +566,14 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
 
     private fun privateFile(context: Context, name: String) =
         File(File(context.filesDir, "downloads"), name)
+}
+
+/**
+ * True when [path] lies inside the folder the user chose for downloads and the
+ * app has not been given all-files access to reach it.
+ */
+internal fun blockedDownloadPath(path: String): Boolean {
+    if (!DownloadFolder.blocked()) return false
+    val folder = DownloadFolder.path() ?: return false
+    return path == folder || path.startsWith("$folder/")
 }

@@ -45,6 +45,19 @@
     -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!--
+      Majic fork: the download folder the user picks may be anywhere on shared
+      storage, and it is written as a plain file — not through MediaStore,
+      whose file classification (a .webm is video) is what made the upstream
+      "export" unusable for Opus tracks. All-files access is the switch that
+      makes a path outside the sandbox readable and writable; the user grants
+      it once on the app's own settings page. Play Store policy would refuse
+      this permission; this build is sideloaded on purpose.
+    -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
     <!-- Reading local audio files across the device -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
