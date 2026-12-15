@@ -69,7 +69,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         /** Redraws every placed 4×1 widget. Called from [MediaWidget.refresh]. */
         internal fun refresh(context: Context) {
             val app = context.applicationContext
-            scope.launch {
+            val job = scope.launch {
                 val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@launch
                 val ids = runCatching {
                     manager.getAppWidgetIds(ComponentName(app, MediaWidgetPill::class.java))
@@ -77,6 +77,16 @@ class MediaWidgetPill : AppWidgetProvider() {
                 if (ids == null || ids.isEmpty()) return@launch
                 render(app, ids)
             }
+            refreshJob.getAndSet(job)?.cancel()
+        }
+
+        /** Render pill widgets on the caller's coroutine (used by MediaWidget.refresh). */
+        internal suspend fun renderNow(context: Context, manager: AppWidgetManager) {
+            val ids = runCatching {
+                manager.getAppWidgetIds(ComponentName(context, MediaWidgetPill::class.java))
+            }.getOrNull()
+            if (ids == null || ids.isEmpty()) return
+            render(context, ids)
         }
 
         /**
@@ -243,6 +253,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         )
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val refreshJob = java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.Job?>(null)
 
         /** The disc all instances currently show. @see render */
         @Volatile
