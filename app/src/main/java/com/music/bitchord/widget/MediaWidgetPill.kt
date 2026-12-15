@@ -98,6 +98,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         private suspend fun render(context: Context, ids: IntArray) {
             val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
             val snapshot = MediaWidgetSnapshot.load(context)
+            WidgetTrace.log(context, "render pill ids=${ids.toList()} savedPlaying=${snapshot.isPlaying}")
             val key = snapshot.artworkUrl
             val resources = context.resources
             val discPx = resources.getDimensionPixelSize(R.dimen.widget_pill_art)
@@ -108,7 +109,7 @@ class MediaWidgetPill : AppWidgetProvider() {
                 val cachedBody = key?.let { MediaWidgetArt.peekPill(it, widthPx, heightPx) }
                 // Always push transport state now so play/pause never sticks when
                 // artwork rendering stalls/times out (the bug: icon not updating).
-                manager.push(id, views(context, snapshot, cachedDisc ?: lastDisc, cachedBody ?: lastBody[id]))
+                manager.push(context, id, views(context, snapshot, cachedDisc ?: lastDisc, cachedBody ?: lastBody[id]))
                 val drawn = withTimeoutOrNull(RENDER_TIMEOUT_MS) {
                     val disc = cachedDisc ?: key?.let {
                         MediaWidgetArt.circle(context, snapshot.artworkUrl, discPx, it)
@@ -122,7 +123,7 @@ class MediaWidgetPill : AppWidgetProvider() {
                 lastBody[id] = body
                 if (disc !== cachedDisc || body !== cachedBody) {
                     // Reload state so a slow art render can't overwrite a newer play/pause.
-                    manager.push(id, views(context, MediaWidgetSnapshot.load(context), disc, body))
+                    manager.push(context, id, views(context, MediaWidgetSnapshot.load(context), disc, body))
                 }
             }
         }
@@ -167,6 +168,7 @@ class MediaWidgetPill : AppWidgetProvider() {
                 },
             )
 
+            WidgetTrace.log(context, "views pill playing=${snapshot.isPlaying} art=${disc != null} body=${body != null}")
             views.setImageViewResource(
                 R.id.widget_toggle,
                 if (snapshot.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
@@ -241,8 +243,12 @@ class MediaWidgetPill : AppWidgetProvider() {
             )
         }
 
-        private fun AppWidgetManager.push(id: Int, views: RemoteViews) {
-            runCatching { updateAppWidget(id, views) }
+        private fun AppWidgetManager.push(context: Context, id: Int, views: RemoteViews) {
+            val outcome = runCatching { updateAppWidget(id, views) }
+            WidgetTrace.log(
+                context,
+                "push pill id=$id ok=${outcome.isSuccess} err=${outcome.exceptionOrNull()}",
+            )
         }
 
         private val ACTIONS = listOf(

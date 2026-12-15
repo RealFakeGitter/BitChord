@@ -193,7 +193,7 @@ abstract class MediaWidget : AppWidgetProvider() {
             val cached = MediaWidgetArt.peek(key, size.widthPx, size.heightPx, size.bandPx)
             // Always push the transport state now (play/pause/title) so a state
             // change is never lost if artwork rendering stalls or times out.
-            manager.push(id, views(context, snapshot, size, cached ?: lastArt[id]))
+            manager.push(context, id, views(context, snapshot, size, cached ?: lastArt[id]))
             val art = cached ?: MediaWidgetArt.render(
                 context = context,
                 artworkUrl = snapshot.artworkUrl,
@@ -207,7 +207,7 @@ abstract class MediaWidget : AppWidgetProvider() {
             // Re-push with the freshly rendered art (no-op visually when cached).
             if (art !== cached) {
                 // Reload state so a slow art render can't overwrite a newer play/pause.
-                manager.push(id, views(context, MediaWidgetSnapshot.load(context), size, art))
+                manager.push(context, id, views(context, MediaWidgetSnapshot.load(context), size, art))
             }
         }
 
@@ -242,6 +242,7 @@ abstract class MediaWidget : AppWidgetProvider() {
                 )
             }
 
+            WidgetTrace.log(context, "views media playing=${snapshot.isPlaying} art=${art != null} wide=${size.wide}")
             views.setImageViewResource(
                 R.id.widget_toggle,
                 if (snapshot.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
@@ -330,8 +331,12 @@ abstract class MediaWidget : AppWidgetProvider() {
          * taking the process down for — and this runs from a broadcast, where an
          * escaping exception is a crash.
          */
-        private fun AppWidgetManager.push(id: Int, views: RemoteViews) {
-            runCatching { updateAppWidget(id, views) }
+        private fun AppWidgetManager.push(context: Context, id: Int, views: RemoteViews) {
+            val outcome = runCatching { updateAppWidget(id, views) }
+            WidgetTrace.log(
+                context,
+                "push media id=$id ok=${outcome.isSuccess} err=${outcome.exceptionOrNull()}",
+            )
         }
 
         // ---- measuring ----

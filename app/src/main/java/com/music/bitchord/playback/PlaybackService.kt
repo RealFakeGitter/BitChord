@@ -170,6 +170,7 @@ import com.music.bitchord.ui.player.discardBlockedAutoMixAmbient
 import com.music.bitchord.ui.player.prefetchAutoMixArtwork
 import com.music.bitchord.widget.MediaWidget
 import com.music.bitchord.widget.MediaWidgetSnapshot
+import com.music.bitchord.widget.WidgetTrace
 import com.music.bitchord.wear.WearBridge
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -2263,6 +2264,9 @@ class PlaybackService : MediaLibraryService() {
         // playback starts and when the queue moves on while already playing.
         lastRepeatMode = exoPlayer.repeatMode
         exoPlayer.addListener(playbackListener)
+        // Belt and braces for the widget: listeners for the events, plus this
+        // sampler for the ones that never arrive.
+        startWidgetWatchdog()
         // After the player exists and before the session is built: the
         // session's wrapper reports the user's actions to it.
         partySync = PartySync(scope) { player }.also { it.start() }
@@ -7469,7 +7473,18 @@ class PlaybackService : MediaLibraryService() {
      * better than it does — teardown, where the player is still nominally set to
      * play right up to the moment it is released.
      */
-    private fun publishWidgetState(playing: Boolean? = null) {
+    /**
+     * The widget state last written, as its own signature.
+     *
+     * The watchdog asks for a publish several times a second; without this it
+     * would rebuild and re-push every widget on every tick.
+     */
+    private var lastWidgetSignature: String? = null
+
+    /** Samples playback state and corrects the widget when it drifts. @see startWidgetWatchdog */
+    private var widgetWatchdogJob: Job? = null
+
+    private fun publishWidgetState(playing: Boolean? = null, force: Boolean = false) {
         val exoPlayer = player
         val song = exoPlayer?.currentMediaItem?.toSong()
         if (song == null) {
@@ -7487,16 +7502,20 @@ class PlaybackService : MediaLibraryService() {
             ?: MediaWidgetSnapshot.load(this).takeIf { it.mediaId == song.videoId }?.isLiked
             ?: false
         val reported: Player = mediaSession?.player ?: exoPlayer
-        // Read from the session-facing player: it is the same state the system
-        // media session / notification expose (and what 3rd-party widgets read).
-        val live = reported.playbackState != Player.STATE_IDLE &&
-            reported.playbackState != Player.STATE_ENDED
+        // Read the player this service actually drives. It is the one the
+        // transport must mirror, and it changes the instant a command lands.
+        // The session-facing wrapper can lag a frame (or still be pointed at a
+        // player a handoff left behind), and that lag is exactly what left the
+        // widget showing the opposite glyph.
+        val source: Player = if (castPlayback.active) reported else exoPlayer
+        val live = source.playbackState != Player.STATE_IDLE &&
+            source.playbackState != Player.STATE_ENDED
         // Show "playing" when audio is actually playing, or when buffering with
         // intent to play (so the button offers pause during resolve/buffer).
         // Do NOT rely on playWhenReady alone: audio-focus/suppression can leave
         // playWhenReady true while paused, which stuck the widget on "playing".
-        val computedPlaying = reported.isPlaying ||
-            (reported.playWhenReady && reported.playbackState == Player.STATE_BUFFERING)
+        val computedPlaying = source.isPlaying ||
+            (source.playWhenReady && source.playbackState == Player.STATE_BUFFERING)
         val wantsPlay = playing ?: computedPlaying
         val snapshot = MediaWidgetSnapshot(
             mediaId = song.videoId,
@@ -7510,11 +7529,54 @@ class PlaybackService : MediaLibraryService() {
             canLike = canLike(exoPlayer.currentMediaItem),
             shuffleEnabled = QueueShuffle.enabled.value,
         )
+        // Nothing the widget draws has changed: skip the rebuild (the watchdog
+        // asks often, and a redraw per tick would be pure waste). A forced call
+        // is the heartbeat that heals a push the launcher dropped.
+        val signature = snapshot.toString()
+        if (!force && signature == lastWidgetSignature) return
+        lastWidgetSignature = signature
         MediaWidgetSnapshot.save(this, snapshot)
-        android.util.Log.i("BitChordWidget", "publish playing=${snapshot.isPlaying} wants=$wantsPlay live=$live cast=${castPlayback.active} reportedIsPlaying=${reported.isPlaying} reportedPWR=${reported.playWhenReady} reportedState=${reported.playbackState} exoPWR=${exoPlayer.playWhenReady} exoState=${exoPlayer.playbackState} exoIsPlaying=${exoPlayer.isPlaying}")
+        WidgetTrace.log(
+            this,
+            "publish playing=${snapshot.isPlaying} wants=$wantsPlay live=$live " +
+                "cast=${castPlayback.active} sourcePlaying=${source.isPlaying} " +
+                "sourcePWR=${source.playWhenReady} sourceState=${source.playbackState} " +
+                "reportedPlaying=${reported.isPlaying} reportedState=${reported.playbackState} " +
+                "sameInstance=${source === reported}",
+        )
         MediaWidget.refresh(this)
         // The watch app follows the widget — same moments, same snapshot.
         WearBridge.publish(this, snapshot, reported, playing)
+    }
+
+    /**
+     * Keeps the widget honest, without trusting any single callback.
+     *
+     * Every play, pause and track change is supposed to reach
+     * [publishWidgetState] through the player listeners. In practice one of
+     * those can be missed — a handoff, a command that arrives while the player
+     * is being swapped, an audio-focus pause the player never reports as a
+     * state change — and a missed publish is a widget stuck on the wrong glyph
+     * for good, because nothing asks again afterwards. So the state is also
+     * sampled: cheap (a few getters on the main thread, no I/O unless something
+     * changed), and it converges whatever the callbacks did.
+     *
+     * The heartbeat republish is there for the other failure: a push the
+     * launcher dropped (host restart, a parcel that never applied). Re-sending
+     * identical RemoteViews costs one binder call and fixes that too.
+     */
+    private fun startWidgetWatchdog() {
+        if (widgetWatchdogJob != null) return
+        widgetWatchdogJob = scope.launch {
+            var ticks = 0
+            while (isActive) {
+                delay(WIDGET_WATCHDOG_MS)
+                ticks++
+                runCatching {
+                    publishWidgetState(force = ticks % WIDGET_HEARTBEAT_TICKS == 0)
+                }
+            }
+        }
     }
 
     private var foreignCachePurgeJob: Job? = null
@@ -9303,6 +9365,8 @@ class PlaybackService : MediaLibraryService() {
 
 
     override fun onDestroy() {
+        widgetWatchdogJob?.cancel()
+        widgetWatchdogJob = null
         runCatching { unregisterReceiver(carConnectionReceiver) }
         crossfade?.cancelAutoMixVisual()
         invalidateQueueUndo()
@@ -11841,6 +11905,10 @@ class PlaybackService : MediaLibraryService() {
     private companion object {
         /** How often Karaoke's masks hear the playhead and its button its status. */
         const val KARAOKE_TICK_MS = 250L
+        /** How often the widget's state is sampled, so a missed callback cannot stick it. */
+        const val WIDGET_WATCHDOG_MS = 750L
+        /** Ticks between the heartbeat republishes that heal a push the launcher dropped. */
+        const val WIDGET_HEARTBEAT_TICKS = 20
         const val MEDIA_ROOT_ID = "root"
         const val MEDIA_RECENTS_ID = "recents"
         const val MEDIA_QUICK_PICKS_ID = "quick_picks"
