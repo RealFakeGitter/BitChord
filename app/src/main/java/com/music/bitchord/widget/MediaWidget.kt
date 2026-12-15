@@ -189,23 +189,9 @@ abstract class MediaWidget : AppWidgetProvider() {
         ) {
             val size = measure(context, manager, id, fallbackWidthDp)
             val cached = MediaWidgetArt.peek(key, size.widthPx, size.heightPx, size.bandPx)
-            if (cached == null) {
-                // The picture still has to be drawn, and that can mean a network
-                // fetch. Push the transport now so a tap is answered in a frame;
-                // the artwork catches up below.
-                //
-                // With the cover this widget last drew, not with nothing. A
-                // RemoteViews replaces the whole tree, so leaving widget_art
-                // unset does not leave it alone — it clears it, and the layout's
-                // placeholder background shows through. That is only correct if
-                // the render below then succeeds; when it fails, or times out, or
-                // never gets a turn, the wipe is all that happens and the widget
-                // sits on a gradient until something else refreshes it. Holding
-                // the old cover for the fraction of a second the new one takes is
-                // the smaller wrong: it is briefly the wrong picture rather than
-                // durably no picture.
-                manager.push(id, views(context, snapshot, size, lastArt[id]))
-            }
+            // Always push the transport state now (play/pause/title) so a state
+            // change is never lost if artwork rendering stalls or times out.
+            manager.push(id, views(context, snapshot, size, cached ?: lastArt[id]))
             val art = cached ?: MediaWidgetArt.render(
                 context = context,
                 artworkUrl = snapshot.artworkUrl,
@@ -216,7 +202,8 @@ abstract class MediaWidget : AppWidgetProvider() {
                 cornerRadiusPx = size.cornerRadiusPx,
             )
             lastArt[id] = art
-            manager.push(id, views(context, snapshot, size, art))
+            // Re-push with the freshly rendered art (no-op visually when cached).
+            if (art !== cached) manager.push(id, views(context, snapshot, size, art))
         }
 
         // ---- views ----
