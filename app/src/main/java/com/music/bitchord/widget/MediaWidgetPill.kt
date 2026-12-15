@@ -121,7 +121,8 @@ class MediaWidgetPill : AppWidgetProvider() {
                 lastDisc = disc
                 lastBody[id] = body
                 if (disc !== cachedDisc || body !== cachedBody) {
-                    manager.push(id, views(context, snapshot, disc, body))
+                    // Reload state so a slow art render can't overwrite a newer play/pause.
+                    manager.push(id, views(context, MediaWidgetSnapshot.load(context), disc, body))
                 }
             }
         }

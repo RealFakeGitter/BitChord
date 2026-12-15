@@ -205,7 +205,10 @@ abstract class MediaWidget : AppWidgetProvider() {
             )
             lastArt[id] = art
             // Re-push with the freshly rendered art (no-op visually when cached).
-            if (art !== cached) manager.push(id, views(context, snapshot, size, art))
+            if (art !== cached) {
+                // Reload state so a slow art render can't overwrite a newer play/pause.
+                manager.push(id, views(context, MediaWidgetSnapshot.load(context), size, art))
+            }
         }
 
         // ---- views ----
