@@ -1232,6 +1232,8 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            // Keep the widget's play/pause icon in lockstep with real play state.
+            publishWidgetState()
             // The only number that describes what a listener actually
             // waits through. Every other timing in this app measures one
             // leg of getting a track started — a resolve, a client walk, an
@@ -1260,9 +1262,8 @@ class PlaybackService : MediaLibraryService() {
             if (isPlaying) prefetchAround(exoPlayer) else cancelPrefetch()
             if (isPlaying) lookForBetterCopy(exoPlayer)
             savePlaybackState(exoPlayer)
-            // Not strictly needed for the glyph — onPlayWhenReadyChanged has
-            // already flipped that — but this is where hasNext/hasPrevious and
-            // the artwork are known to be settled.
+            // Refresh again so hasNext/hasPrevious/artwork are settled for this
+            // event (play/pause icon was already pushed above).
             publishWidgetState()
 
             val song = exoPlayer.currentMediaItem?.toSong()
@@ -1331,7 +1332,9 @@ class PlaybackService : MediaLibraryService() {
             // already sends a listener's play to the receiver. The phone goes
             // quiet again and the receiver is asked instead.
             if (playWhenReady) player?.let(speakers::onLocalStartedPlaying)
-            publishWidgetState(playing = playWhenReady)
+            // Recompute from real player state (playWhenReady alone can stay true
+            // during audio-focus loss, which stuck the widget on "playing").
+            publishWidgetState()
             // The only place the *reason* can be read. A party has to tell a
             // pause the listener asked for from one another app imposed, and
             // [Player] does not keep the answer around to be asked later.
@@ -7484,18 +7487,23 @@ class PlaybackService : MediaLibraryService() {
             ?: MediaWidgetSnapshot.load(this).takeIf { it.mediaId == song.videoId }?.isLiked
             ?: false
         val reported: Player = mediaSession?.player ?: exoPlayer
+        // Read from the session-facing player: it is the same state the system
+        // media session / notification expose (and what 3rd-party widgets read).
         val live = reported.playbackState != Player.STATE_IDLE &&
             reported.playbackState != Player.STATE_ENDED
+        // Show "playing" when audio is actually playing, or when buffering with
+        // intent to play (so the button offers pause during resolve/buffer).
+        // Do NOT rely on playWhenReady alone: audio-focus/suppression can leave
+        // playWhenReady true while paused, which stuck the widget on "playing".
+        val computedPlaying = reported.isPlaying ||
+            (reported.playWhenReady && reported.playbackState == Player.STATE_BUFFERING)
+        val wantsPlay = playing ?: computedPlaying
         val snapshot = MediaWidgetSnapshot(
             mediaId = song.videoId,
             title = song.title,
             artist = song.artist,
             artworkUrl = song.thumbnailUrl,
-            // The intent to play (playWhenReady), not the audio-clock isPlaying
-            // — see MediaWidgetSnapshot.isPlaying. Gated on a live/ready state
-            // so an ended or torn-down player never reports "playing" and a
-            // widget can't get stuck on the pause glyph.
-            isPlaying = (playing ?: reported.playWhenReady) && live,
+            isPlaying = wantsPlay && live,
             hasPrevious = exoPlayer.hasPreviousMediaItem(),
             hasNext = exoPlayer.hasNextMediaItem(),
             isLiked = liked,
@@ -7503,6 +7511,7 @@ class PlaybackService : MediaLibraryService() {
             shuffleEnabled = QueueShuffle.enabled.value,
         )
         MediaWidgetSnapshot.save(this, snapshot)
+        android.util.Log.i("BitChordWidget", "publish playing=${snapshot.isPlaying} wants=$wantsPlay live=$live cast=${castPlayback.active} reportedIsPlaying=${reported.isPlaying} reportedPWR=${reported.playWhenReady} reportedState=${reported.playbackState} exoPWR=${exoPlayer.playWhenReady} exoState=${exoPlayer.playbackState} exoIsPlaying=${exoPlayer.isPlaying}")
         MediaWidget.refresh(this)
         // The watch app follows the widget — same moments, same snapshot.
         WearBridge.publish(this, snapshot, reported, playing)
