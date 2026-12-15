@@ -778,7 +778,10 @@ class PlaybackService : MediaLibraryService() {
         if (!AppSettings.autoPlayOnBluetoothConnection.value || manuallyPaused) return
         val p = mediaSession?.player ?: return
         if (p.currentMediaItem == null) return
-        if (!p.isPlaying && p.playbackState != Player.STATE_ENDED) p.play()
+        if (p.isPlaying) return
+        // A restored queue can sit idle; prepare so the play command actually loads.
+        if (p.playbackState == Player.STATE_IDLE) p.prepare()
+        if (p.playbackState != Player.STATE_ENDED) p.play()
     }
 
     /**
@@ -1460,6 +1463,11 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                // End/idle can leave playWhenReady true; refresh so the widget
+                // never keeps a pause glyph for a player that isn't going.
+                publishWidgetState()
+            }
             if (state == Player.STATE_ENDED) {
                 SleepTimer.cancel()
                 // The queue ran dry, so no transition will ever close the last
@@ -2205,9 +2213,13 @@ class PlaybackService : MediaLibraryService() {
         // to be audible. Without it a crossfade would audibly change EQ halfway
         // through, and again at every handoff.
         sparePlayer.audioSessionId = exoPlayer.audioSessionId
-        audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val btOutputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             ?.filter(::isBluetoothAudioOutput)
-            ?.mapTo(connectedBluetoothSinks) { it.id }
+            .orEmpty()
+        val autoResumeFromBtConnect = BluetoothAutoOpenReceiver.consumePendingAutoResume()
+        if (!autoResumeFromBtConnect) {
+            btOutputs.mapTo(connectedBluetoothSinks) { it.id }
+        }
         audioManager?.registerAudioDeviceCallback(outputDeviceCallback, null)
         applyOutputRoute()
 
@@ -2236,6 +2248,13 @@ class PlaybackService : MediaLibraryService() {
         } else {
             MediaWidgetSnapshot.save(this, MediaWidgetSnapshot.EMPTY)
             MediaWidget.refresh(this)
+        }
+        // A Bluetooth connect woke this service (receiver opened the app). The
+        // device callback may not re-fire for an already-connected device, so
+        // resume here once the restored queue is in place.
+        if (autoResumeFromBtConnect && btOutputs.isNotEmpty()) {
+            manuallyPaused = false
+            resumeAfterBluetoothAudioConnects(btOutputs.toTypedArray())
         }
         // History pings fire once a track is actually audible — both when
         // playback starts and when the queue moves on while already playing.
@@ -7465,15 +7484,18 @@ class PlaybackService : MediaLibraryService() {
             ?: MediaWidgetSnapshot.load(this).takeIf { it.mediaId == song.videoId }?.isLiked
             ?: false
         val reported: Player = mediaSession?.player ?: exoPlayer
+        val live = reported.playbackState != Player.STATE_IDLE &&
+            reported.playbackState != Player.STATE_ENDED
         val snapshot = MediaWidgetSnapshot(
             mediaId = song.videoId,
             title = song.title,
             artist = song.artist,
             artworkUrl = song.thumbnailUrl,
-            // playWhenReady, not isPlaying — see MediaWidgetSnapshot.isPlaying.
-            // Through the session player, which answers for Cast or the watch
-            // while one of them is the speaker.
-            isPlaying = playing ?: reported.playWhenReady,
+            // The intent to play (playWhenReady), not the audio-clock isPlaying
+            // — see MediaWidgetSnapshot.isPlaying. Gated on a live/ready state
+            // so an ended or torn-down player never reports "playing" and a
+            // widget can't get stuck on the pause glyph.
+            isPlaying = (playing ?: reported.playWhenReady) && live,
             hasPrevious = exoPlayer.hasPreviousMediaItem(),
             hasNext = exoPlayer.hasNextMediaItem(),
             isLiked = liked,
@@ -9245,6 +9267,16 @@ class PlaybackService : MediaLibraryService() {
      * music continues past the swipe, which is the default Android behaviour for
      * a foreground-service-backed media session.
      */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == com.music.bitchord.playback.BluetoothAutoOpenReceiver.ACTION_BLUETOOTH_CONNECTED) {
+            val btOutputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.filter(::isBluetoothAudioOutput)
+                .orEmpty()
+            if (btOutputs.isNotEmpty()) resumeAfterBluetoothAudioConnects(btOutputs.toTypedArray())
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (AppSettings.stopOnTaskRemoved.value) {

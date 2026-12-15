@@ -634,6 +634,17 @@
             </intent-filter>
         </activity-alias>
 
+        <receiver
+            android:name=".playback.BluetoothAutoOpenReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+                <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".playback.PlaybackService"
             android:exported="true"
