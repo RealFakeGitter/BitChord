@@ -103,6 +103,14 @@ kotlin {
 }
 
 android {
+    lint {
+        // Release builds are not linted. The analyzer bundled with AGP 8.10.1
+        // reads Kotlin metadata up to 2.2, and current ktor / innertubex
+        // artifacts ship 2.3/2.4, which fails the analysis (and with it the
+        // build) over libraries whose Kotlin compilation is fine.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     namespace = "com.music.bitchord.sharedui"
     compileSdk = 36
     defaultConfig {

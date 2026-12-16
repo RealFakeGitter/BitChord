@@ -39,16 +39,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build prod release APK
-        # lintVital is excluded on purpose. The Kotlin analyzer bundled in AGP
-        # 8.10.1 reads metadata up to Kotlin 2.2, and current ktor / innertubex
-        # artifacts ship 2.3/2.4 (a JitPack rebuild moved innertubex under us),
-        # so lintVital fails the build over libraries it does not analyze for
-        # anything we ship. Kotlin compilation itself is unaffected.
-        run: >
-          ./gradlew :app:assembleProdRelease --no-daemon
-          -x lintVitalAnalyzeProdRelease -x lintVitalProdRelease
-          -x lintVitalAnalyzeRelease -x lintVitalRelease
-          -x lintVitalAnalyzeProdDebug -x lintVitalAnalyzeDebug
+        run: ./gradlew :app:assembleProdRelease --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
