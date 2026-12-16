@@ -2220,10 +2220,7 @@ class PlaybackService : MediaLibraryService() {
         val btOutputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             ?.filter(::isBluetoothAudioOutput)
             .orEmpty()
-        val autoResumeFromBtConnect = BluetoothAutoOpenReceiver.consumePendingAutoResume()
-        if (!autoResumeFromBtConnect) {
-            btOutputs.mapTo(connectedBluetoothSinks) { it.id }
-        }
+        btOutputs.mapTo(connectedBluetoothSinks) { it.id }
         audioManager?.registerAudioDeviceCallback(outputDeviceCallback, null)
         applyOutputRoute()
 
@@ -2252,13 +2249,6 @@ class PlaybackService : MediaLibraryService() {
         } else {
             MediaWidgetSnapshot.save(this, MediaWidgetSnapshot.EMPTY)
             MediaWidget.refresh(this)
-        }
-        // A Bluetooth connect woke this service (receiver opened the app). The
-        // device callback may not re-fire for an already-connected device, so
-        // resume here once the restored queue is in place.
-        if (autoResumeFromBtConnect && btOutputs.isNotEmpty()) {
-            manuallyPaused = false
-            resumeAfterBluetoothAudioConnects(btOutputs.toTypedArray())
         }
         // History pings fire once a track is actually audible — both when
         // playback starts and when the queue moves on while already playing.
@@ -9338,15 +9328,6 @@ class PlaybackService : MediaLibraryService() {
      * music continues past the swipe, which is the default Android behaviour for
      * a foreground-service-backed media session.
      */
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == com.music.bitchord.playback.BluetoothAutoOpenReceiver.ACTION_BLUETOOTH_CONNECTED) {
-            val btOutputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                ?.filter(::isBluetoothAudioOutput)
-                .orEmpty()
-            if (btOutputs.isNotEmpty()) resumeAfterBluetoothAudioConnects(btOutputs.toTypedArray())
-        }
-        return super.onStartCommand(intent, flags, startId)
-    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
