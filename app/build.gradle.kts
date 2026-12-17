@@ -138,10 +138,16 @@ android {
         getByName("main") { java.srcDir("../wearos/protocol") }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+    // Local builds on this phone (`-Pbitchord.prebuiltNative=true`) use the
+    // .so files a previous build produced, dropped into app/src/main/jniLibs:
+    // the NDK's toolchain binaries are x86_64 and cannot run on an aarch64
+    // host, so CMake is skipped there. Ordinary builds are unchanged.
+    if (providers.gradleProperty("bitchord.prebuiltNative").orNull != "true") {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 
@@ -183,6 +189,11 @@ android {
     buildTypes {
         debug {
             if (betaSuffix.isNotEmpty()) versionNameSuffix = "-$betaSuffix"
+            // Sign a debug build with the release key when one is configured, so
+            // it installs over the shipped app instead of demanding an uninstall
+            // (which would take the library and playlists with it). No keystore
+            // means the platform debug key, as before.
+            signingConfig = signingConfigs.findByName("release")
         }
         release {
             // Carried here too — see [betaSuffix]. A sideloaded beta is a

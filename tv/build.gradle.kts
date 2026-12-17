@@ -152,10 +152,14 @@ android {
         configureEach { if (name == "dev") manifest.srcFile("src/dev/AndroidManifest.xml") }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("../app/src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+    // Same local-build switch as app/build.gradle.kts: with prebuilt .so files
+    // in jniLibs (which this module already reads), CMake is not run.
+    if (providers.gradleProperty("bitchord.prebuiltNative").orNull != "true") {
+        externalNativeBuild {
+            cmake {
+                path = file("../app/src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 

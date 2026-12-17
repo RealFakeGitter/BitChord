@@ -41,8 +41,8 @@ buildscript {
  * No "v" in the name — the in-app updater reads it as a number; the "v" is the
  * release tag's alone.
  */
-extra["bitchordVersionCode"] = 50
-extra["bitchordVersionName"] = "1.11.6-majic"
+extra["bitchordVersionCode"] = 51
+extra["bitchordVersionName"] = "1.11.7-majic"
 
 /*
  * Bump this by hand before cutting each sideloaded test build ("beta2",
@@ -66,8 +66,8 @@ extra["bitchordVersionName"] = "1.11.6-majic"
 extra["bitchordBetaSuffix"] = "beta1"
 
 plugins {
-    id("com.android.application") version "8.10.1" apply false
-    id("com.android.library") version "8.10.1" apply false
+    id("com.android.application") version "8.13.2" apply false
+    id("com.android.library") version "8.13.2" apply false
     id("org.jetbrains.kotlin.android") version "2.3.20" apply false
     id("org.jetbrains.kotlin.multiplatform") version "2.3.20" apply false
     id("org.jetbrains.kotlin.jvm") version "2.3.20" apply false
