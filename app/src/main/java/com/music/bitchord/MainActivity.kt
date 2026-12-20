@@ -1032,6 +1032,7 @@ private fun BitChordApp(
     // order never imposes itself on another, and every page keeps its own
     // across visits.
     val detailSongSorts by AppSettings.detailSongSorts.collectAsStateWithLifecycle()
+    val detailCustomOrders by AppSettings.detailCustomOrders.collectAsStateWithLifecycle()
     val songSort = topDetail?.browseId?.let { detailSongSorts[it] } ?: SongSort.DEFAULT
     var songSortMenuOpen by remember { mutableStateOf(false) }
     // A device folder's equivalents — its sort and whether it is a grid —
@@ -4317,7 +4318,9 @@ private fun BitChordApp(
                                                 subtitle = detail.subtitle,
                                                 thumbnailUrl = detail.thumbnailUrl,
                                                 type = detail.type,
-                                                songs = releaseSongs.sortedForDetail(songSort).map { song ->
+                                                songs = releaseSongs
+                                                    .sortedForDetail(songSort, customOrder = detailCustomOrders[detail.browseId])
+                                                    .map { song ->
                                                     if (detail.type == BrowseType.ALBUM) {
                                                         song.copy(albumName = song.albumName ?: detail.title)
                                                     } else {
@@ -5900,6 +5903,11 @@ private fun BitChordApp(
                 offerTrackNumber = (detail?.songs as? UiState.Success)?.data
                     .orEmpty()
                     .any { it.trackNumber != null },
+                // A custom order is dragged into place on the page itself, so
+                // it is offered on a playlist (where the running order is the
+                // user's own) and not on an album, whose order the release set.
+                offerCustom = detail != null && !isLocalDetail &&
+                    detail.type == BrowseType.PLAYLIST,
                 onSelect = { option ->
                     detail?.browseId?.let { AppSettings.setDetailSongSort(it, option) }
                     songSortMenuOpen = false
@@ -6404,6 +6412,7 @@ private fun FrostedSortMenu(
     hazeState: HazeState,
     selected: SongSort,
     offerTrackNumber: Boolean,
+    offerCustom: Boolean,
     onSelect: (SongSort) -> Unit,
     onFlipDateDirection: () -> Unit,
     onDismiss: () -> Unit,
@@ -6446,6 +6455,7 @@ private fun FrostedSortMenu(
         SongSort.entries
             .filter { it != SongSort.DATE_ADDED_ASC && it != SongSort.DATE_ADDED_DESC }
             .filter { offerTrackNumber || it != SongSort.TRACK_NUMBER }
+            .filter { offerCustom || it != SongSort.CUSTOM }
             .forEach { option ->
                 FrostedMenuRow(
                     label = option.localizedLabel(),
@@ -6576,6 +6586,8 @@ private fun FrostedMenuRow(
 @Composable
 private fun SongSort.localizedLabel(): String = when (this) {
     SongSort.DEFAULT -> stringResource(R.string.sort_default)
+    SongSort.CUSTOM -> stringResource(R.string.sort_custom)
+    SongSort.MOST_PLAYED -> stringResource(R.string.sort_most_played)
     SongSort.TRACK_NUMBER -> stringResource(R.string.sort_track_number)
     SongSort.TITLE_ASC -> stringResource(R.string.sort_title_ascending)
     SongSort.TITLE_DESC -> stringResource(R.string.sort_title_descending)

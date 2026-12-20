@@ -13,6 +13,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import com.music.bitchord.ui.components.liquidGlassRim
 import com.music.bitchord.ui.components.continuous
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.rounded.Check
 import com.music.bitchord.data.model.LibraryState
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
@@ -109,9 +112,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,7 +125,11 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.transformations
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -129,7 +138,10 @@ import androidx.compose.material.icons.rounded.Album
 import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.matchesSearch
+import com.music.bitchord.data.orderKey
 import com.music.bitchord.data.sortedForLibrary
+import com.music.bitchord.data.stats.ListeningStats
+import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.data.useTrackTags
 import com.music.bitchord.ui.components.CoverPlaceholder
 import com.music.bitchord.data.canvas.AppleArtistArt
@@ -375,9 +387,47 @@ fun DetailScreen(
     // A folder keeps its own sort — the one its top bar menu sets — rather
     // than the per-page one a release takes.
     val folderSort = folder?.sort
-    val songs = remember(rawSongs, songSort, folderSort) {
-        if (folderSort != null) rawSongs.sortedForLibrary(folderSort) else rawSongs.sortedForDetail(songSort)
+    // Play counts only matter to the "Most played" sort, so they are asked of
+    // ListeningStats only while that is the active order — off the main
+    // thread, and cached there by its version until the next write.
+    val playCounts by produceState(
+        initialValue = emptyMap<String, Int>(),
+        songSort,
+        folderSort,
+    ) {
+        if (songSort == SongSort.MOST_PLAYED || folderSort == LocalMusicSort.MOST_PLAYED) {
+            value = ListeningStats.playCounts()
+        }
     }
+    val detailCustomOrders by AppSettings.detailCustomOrders.collectAsStateWithLifecycle()
+    val customOrder = detailCustomOrders[page.browseId]
+    val songs = remember(rawSongs, songSort, folderSort, playCounts, customOrder) {
+        if (folderSort != null) {
+            rawSongs.sortedForLibrary(folderSort, playCounts)
+        } else {
+            rawSongs.sortedForDetail(songSort, playCounts, customOrder)
+        }
+    }
+    // A custom order is a playlist's own arrangement: the rows are dragged on
+    // the page itself and kept per page (see [AppSettings.detailCustomOrders]).
+    // Albums keep the release's running order and never offer it.
+    val customMode = songSort == SongSort.CUSTOM && folderSort == null &&
+        page.type == BrowseType.PLAYLIST
+    // Held locally while the page is up so a drag moves rows as the finger
+    // does; synced from the sorted list whenever that changes underneath (page
+    // loaded, order saved, another sort picked).
+    val customRows = remember(page.browseId) {
+        mutableStateListOf<Song>().apply { addAll(songs) }
+    }
+    LaunchedEffect(customMode, songs) {
+        if (customMode && customRows != songs) {
+            customRows.clear()
+            customRows.addAll(songs)
+        }
+    }
+    val heldRowKey = remember(page.browseId) { mutableStateOf<String?>(null) }
+    val dragOffset = remember(page.browseId) { mutableFloatStateOf(0f) }
+    val dragAutoScroll = remember(page.browseId) { mutableFloatStateOf(0f) }
     // What a numbered row shows regardless of [songSort] — an album's track
     // numbers are the sleeve's own and must not relabel themselves to match
     // wherever a sort put the row. An album grouped off a device's files
@@ -461,7 +511,110 @@ fun DetailScreen(
     // Each surviving row still knows where it sat in the full running order, so
     // an album's track numbers stay the album's rather than becoming positions
     // in the filtered list.
-    val matches = remember(songs, query) { songs.matching(query) }
+    //
+    // In custom order the rows come off [customRows] instead: reading that
+    // snapshot list here is what lets a row move while the finger holds it.
+    // The query filter is the same on either path.
+    val matches: List<IndexedValue<Song>> = if (customMode) {
+        customRows.withIndex().filter { (_, song) -> query.isBlank() || song.matchesSearch(query) }
+    } else {
+        remember(songs, query) { songs.matching(query) }
+    }
+    // What a row is held by while dragging: stable per track (see [rowKeysOf])
+    // rather than carrying its position, and unique even when the same song
+    // sits in the playlist twice.
+    val rowKeys = if (customMode) rowKeysOf(customRows) else emptyList()
+    // A filter would hide the rows a drag means to move past, so the handles
+    // only appear while the whole list is standing.
+    val canDragRows = customMode && query.isBlank()
+    val dragDensity = LocalDensity.current
+    val dragEdgeZone = with(dragDensity) { 56.dp.toPx() }
+    val dragEdgeSpeed = with(dragDensity) { 900.dp.toPx() }
+
+    fun settleDrag() {
+        val key = heldRowKey.value ?: return
+        val items = listState.layoutInfo.visibleItemsInfo
+        val dragged = items.firstOrNull { it.key == key } ?: return
+        val top = dragged.offset + dragOffset.floatValue
+        val center = top + dragged.size / 2f
+        // Songs only: the header, the search field and the rest of the page
+        // are not destinations a row can be carried onto.
+        val target = items.firstOrNull { item ->
+            val other = item.key as? String
+            other != null && other != key && other.startsWith(SONG_ROW_KEY_PREFIX) &&
+                center >= item.offset && center <= item.offset + item.size
+        }
+        if (target != null) {
+            val targetKey = target.key as String
+            val keys = rowKeysOf(customRows)
+            val from = keys.indexOf(key)
+            val to = keys.indexOf(targetKey)
+            if (from in customRows.indices && to in customRows.indices && from != to) {
+                // As on the reorder page: pin the row the list is anchored on
+                // when it is one of the two trading places, so the list does
+                // not jump under the rows around it.
+                val firstIndex = listState.firstVisibleItemIndex
+                val firstOffset = listState.firstVisibleItemScrollOffset
+                val anchorKey = (items.firstOrNull { it.index == firstIndex }?.key as? String)
+                    ?.takeIf { it.startsWith(SONG_ROW_KEY_PREFIX) }
+                val anchorBefore = anchorKey?.let(keys::indexOf) ?: -1
+                customRows.add(to, customRows.removeAt(from))
+                if (anchorKey != null) {
+                    val anchorAfter = rowKeysOf(customRows).indexOf(anchorKey)
+                    if (anchorAfter >= 0 && anchorAfter != anchorBefore) {
+                        listState.requestScrollToItem(
+                            firstIndex + (anchorAfter - anchorBefore),
+                            firstOffset,
+                        )
+                    }
+                }
+                dragOffset.floatValue -= (target.offset - dragged.offset).toFloat()
+            }
+        }
+        // Near either edge the list scrolls under the held row, so a track can
+        // be carried further than one screen.
+        val viewport = listState.layoutInfo
+        dragAutoScroll.floatValue = when {
+            top < viewport.viewportStartOffset + dragEdgeZone && listState.canScrollBackward -> -dragEdgeSpeed
+            top + dragged.size > viewport.viewportEndOffset - dragEdgeZone && listState.canScrollForward -> dragEdgeSpeed
+            else -> 0f
+        }
+    }
+
+    val startDrag: (String) -> Unit = { key ->
+        heldRowKey.value = key
+        dragOffset.floatValue = 0f
+    }
+    val dragBy: (Float) -> Unit = { delta ->
+        dragOffset.floatValue += delta
+        settleDrag()
+    }
+    val endDrag: () -> Unit = {
+        if (heldRowKey.value != null) {
+            heldRowKey.value = null
+            dragOffset.floatValue = 0f
+            dragAutoScroll.floatValue = 0f
+            if (customMode) {
+                AppSettings.setDetailCustomOrder(page.browseId, customRows.map { it.orderKey })
+            }
+        }
+    }
+
+    LaunchedEffect(dragAutoScroll.floatValue != 0f) {
+        if (dragAutoScroll.floatValue == 0f) return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        while (heldRowKey.value != null && dragAutoScroll.floatValue != 0f) {
+            val now = withFrameNanos { it }
+            val seconds = ((now - previous) / 1_000_000_000f).coerceAtMost(1f / 30f)
+            previous = now
+            val scrolled = listState.scrollBy(dragAutoScroll.floatValue * seconds)
+            if (scrolled == 0f) break
+            // The list moved and the finger didn't: the row's slot went with
+            // the list, so the row is drawn that much further from it.
+            dragOffset.floatValue += scrolled
+            settleDrag()
+        }
+    }
     // What a tap plays: the filtered set of tracks currently standing in the
     // list. When no filter is active, matches contains the full running order
     // and plays the complete release/playlist from the tapped position.
@@ -781,10 +934,50 @@ fun DetailScreen(
                     }
                     itemsIndexed(
                         items = matches,
-                        key = { _, entry -> "${entry.index}_${entry.value.videoId}" },
+                        key = { _, entry ->
+                            // In custom order the keys follow the track, not the
+                            // slot: a drag swaps two rows in [customRows] and
+                            // LazyColumn has to carry each composable with its
+                            // track rather than hand the held gesture to the
+                            // neighbour that took its index.
+                            if (customMode) {
+                                rowKeys.getOrElse(entry.index) {
+                                    SONG_ROW_KEY_PREFIX + "fallback-${entry.index}_${entry.value.videoId}"
+                                }
+                            } else {
+                                "${entry.index}_${entry.value.videoId}"
+                            }
+                        },
                     ) { position, entry ->
                         val song = entry.value
                         val isCurrent = isCurrentRow(song)
+                        val rowKey = if (customMode) rowKeys.getOrNull(entry.index) else null
+                        val dragging = rowKey != null && heldRowKey.value == rowKey
+                        val dragHandle: (@Composable () -> Unit)? = if (canDragRows && rowKey != null) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.DragHandle,
+                                    contentDescription = stringResource(R.string.drag_to_reorder),
+                                    tint = palette.onBackgroundVariant,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .pointerInput(rowKey) {
+                                            detectDragGestures(
+                                                onDragStart = { startDrag(rowKey) },
+                                                onDragEnd = endDrag,
+                                                onDragCancel = endDrag,
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    dragBy(amount.y)
+                                                },
+                                            )
+                                        }
+                                        .padding(10.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        }
                         SongRow(
                             song = if (numbered) {
                                 song
@@ -806,6 +999,16 @@ fun DetailScreen(
                             isPlaying = isCurrent && isPlaying,
                             activeTint = palette.accent,
                             searchPlayingStyle = true,
+                            trailing = dragHandle,
+                            modifier = Modifier
+                                // A raised row is drawn over the ones it passes
+                                // and follows the finger by [dragOffset] from its
+                                // slot, which moves as the rows swap around it.
+                                .zIndex(if (dragging) 1f else 0f)
+                                .background(if (dragging) palette.background else Color.Transparent)
+                                .graphicsLayer {
+                                    translationY = if (dragging) dragOffset.floatValue else 0f
+                                },
                         )
                         if (position < matches.lastIndex) {
                             HorizontalDivider(
@@ -1289,8 +1492,38 @@ private fun DetailSearchField(
     }
 }
 
-internal fun List<Song>.sortedForDetail(sort: SongSort): List<Song> = when (sort) {
+internal fun List<Song>.sortedForDetail(
+    sort: SongSort,
+    playCounts: Map<String, Int> = emptyMap(),
+    customOrder: List<String>? = null,
+): List<Song> = when (sort) {
     SongSort.DEFAULT -> this
+    // The order the user dragged the playlist into. Tracks not yet placed —
+    // added since, or never seen — keep their running order at the foot.
+    SongSort.CUSTOM -> if (customOrder.isNullOrEmpty()) {
+        this
+    } else {
+        val rank = HashMap<String, Int>(customOrder.size)
+        customOrder.forEachIndexed { index, key -> rank.putIfAbsent(key, index) }
+        withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<Song>> { (_, song) -> rank[song.orderKey] ?: Int.MAX_VALUE }
+                    .thenBy { (position, _) -> position },
+            )
+            .map { it.value }
+    }
+    // Most-known listens first. Ties, and tracks never played, keep the order
+    // they were already in rather than being shuffled at zero.
+    SongSort.MOST_PLAYED -> if (playCounts.isEmpty()) {
+        this
+    } else {
+        withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<Song>> { (_, song) -> playCounts[song.videoId] ?: 0 }
+                    .thenBy { (position, _) -> position },
+            )
+            .map { it.value }
+    }
     // Untagged rows go after the tagged ones, in the order they already had,
     // rather than interleaving at the head; a page with no tags at all is
     // left exactly as it came.
@@ -1325,6 +1558,26 @@ internal fun List<Song>.sortedForDetail(sort: SongSort): List<Song> = when (sort
             }.thenByDescending { (position, _) -> position },
         )
         .map { it.value }
+}
+
+/** Prefix of the lazy-list key of a track row on a detail page. */
+private const val SONG_ROW_KEY_PREFIX = "song-row:"
+
+/**
+ * Stable keys for the rows of a custom-ordered track list: each track's
+ * [orderKey], made unique when a playlist somehow holds the same track twice
+ * by numbering the repeats. Prefixing keeps row keys clear of the page's own
+ * items (header, search, suggested heading), so a drag can tell rows apart
+ * from furniture by their key alone.
+ */
+private fun rowKeysOf(songs: List<Song>): List<String> {
+    val seen = HashMap<String, Int>()
+    return songs.map { song ->
+        val seed = song.orderKey
+        val count = seen[seed] ?: 0
+        seen[seed] = count + 1
+        SONG_ROW_KEY_PREFIX + if (count == 0) seed else "$seed#$count"
+    }
 }
 
 /**

@@ -92,6 +92,35 @@ object ListeningStats {
     private val writeLock = Mutex()
 
     /**
+     * All-time plays per track id, summed over every month on this device and
+     * every month synced from another one — what the "Most played" sort ranks
+     * a track list by.
+     *
+     * Off the main thread and cached by [version] like [summary], so a page
+     * sorting by it does not re-read and re-parse the month files on every
+     * recomposition. Tracks that have never been played are simply absent.
+     */
+    @Volatile
+    private var playsCache: Pair<Long, Map<String, Int>>? = null
+
+    suspend fun playCounts(): Map<String, Int> = withContext(Dispatchers.IO) {
+        if (!ready) return@withContext emptyMap()
+        flushAndAwait()
+        val at = version
+        playsCache?.takeIf { it.first == at }?.let { return@withContext it.second }
+        val totals = HashMap<String, Int>()
+        for (month in allMonths()) {
+            for (bucket in bucketsOf(month)) {
+                for (track in bucket.tracks) {
+                    if (track.plays > 0) totals[track.id] = (totals[track.id] ?: 0) + track.plays
+                }
+            }
+        }
+        playsCache = at to totals
+        totals
+    }
+
+    /**
      * Bumped by every completed write and every import, so [summary] can tell
      * whether the answer it already has is still the answer.
      */

@@ -167,6 +167,9 @@ enum class LocalMusicSort {
     TITLE_DESC,
     DATE_ADDED,
     DATE_MODIFIED,
+
+    /** Most played first, ranked by the local listening stats' play counts. */
+    MOST_PLAYED,
 }
 
 /**
@@ -180,6 +183,22 @@ enum class LocalMusicSort {
  */
 enum class SongSort {
     DEFAULT,
+
+    /**
+     * The user's own order, dragged into place on the playlist page and kept
+     * per page in [AppSettings.detailCustomOrders]. Only offered where the
+     * page can be rearranged — in practice a playlist; a page never
+     * rearranged keeps its running order, and tracks added since sit at the
+     * foot.
+     */
+    CUSTOM,
+
+    /**
+     * Most-played first, from the listening stats' play counts (all months on
+     * this device plus synced ones). Ties, and tracks never played, keep the
+     * order they were listed in.
+     */
+    MOST_PLAYED,
 
     /**
      * By the file's own track-number tag — only offered on a page whose rows
@@ -831,6 +850,14 @@ object AppSettings {
      */
     val detailSongSorts = MutableStateFlow<Map<String, SongSort>>(emptyMap())
 
+    /**
+     * The hand-dragged order of each playlist page, keyed by browse id, as
+     * song keys ([com.music.bitchord.data.orderKey]) in the order the user
+     * left them. Absent for a page never rearranged; read by
+     * [SongSort.CUSTOM].
+     */
+    val detailCustomOrders = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+
     /** Empty means every MediaStore folder; otherwise this is a persisted SAF tree URI. */
     val localMusicFolderUri = MutableStateFlow("")
 
@@ -1369,6 +1396,7 @@ object AppSettings {
             ?.let { saved -> LibrarySort.entries.firstOrNull { it.name == saved } }
             ?: LibrarySort.DEFAULT
         detailSongSorts.value = readDetailSongSorts()
+        detailCustomOrders.value = readDetailCustomOrders()
         localMusicFolderUri.value = prefs.getString(KEY_LOCAL_MUSIC_FOLDER_URI, "").orEmpty()
         webdavUrl.value = prefs.getString(KEY_WEBDAV_URL, "").orEmpty()
         webdavUsername.value = prefs.getString(KEY_WEBDAV_USERNAME, "").orEmpty()
@@ -2391,6 +2419,19 @@ object AppSettings {
         ).apply()
     }
 
+    /** Keeps the order [keys] a playlist page's tracks were dragged into. */
+    fun setDetailCustomOrder(browseId: String, keys: List<String>) {
+        val updated = detailCustomOrders.value + (browseId to keys)
+        detailCustomOrders.value = updated
+        runCatching {
+            val root = org.json.JSONObject()
+            updated.forEach { (id, order) -> root.put(id, org.json.JSONArray(order)) }
+            prefs.edit().putString(KEY_DETAIL_CUSTOM_ORDERS, root.toString()).apply()
+        }.onFailure {
+            com.music.bitchord.data.DebugLog.w("BitChord", "Custom order not saved: ${it.message}")
+        }
+    }
+
     fun setLocalMusicViewType(value: LibraryViewType) {
         localMusicViewType.value = value
         prefs.edit().putString(KEY_LOCAL_MUSIC_VIEW_TYPE, value.name).apply()
@@ -2536,6 +2577,23 @@ object AppSettings {
             }
             ?.toMap()
             ?: emptyMap()
+
+    private fun readDetailCustomOrders(): Map<String, List<String>> {
+        val raw = prefs.getString(KEY_DETAIL_CUSTOM_ORDERS, null) ?: return emptyMap()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val orders = HashMap<String, List<String>>()
+            for (id in root.keys()) {
+                val array = root.optJSONArray(id) ?: continue
+                orders[id] = (0 until array.length())
+                    .mapNotNull { i -> array.optString(i).takeIf { it.isNotEmpty() } }
+            }
+            orders
+        }.getOrElse {
+            com.music.bitchord.data.DebugLog.w("BitChord", "Custom orders unreadable: ${it.message}")
+            emptyMap()
+        }
+    }
 
     private fun readPinnedPlaylists(): List<String> {
         val stored = prefs.getString(KEY_PINNED_PLAYLISTS, null) ?: return emptyList()
@@ -2764,6 +2822,7 @@ object AppSettings {
     private const val KEY_DOWNLOADED_MUSIC_SORT = "downloaded_music_sort"
     private const val KEY_LIBRARY_SORT = "library_sort"
     private const val KEY_DETAIL_SONG_SORTS = "detail_song_sorts"
+    private const val KEY_DETAIL_CUSTOM_ORDERS = "detail_custom_orders"
     private const val KEY_LOCAL_MUSIC_VIEW_TYPE = "local_music_view_type"
     private const val KEY_DOWNLOADED_MUSIC_VIEW_TYPE = "downloaded_music_view_type"
     private const val KEY_LOCAL_MUSIC_FOLDER_URI = "local_music_folder_uri"

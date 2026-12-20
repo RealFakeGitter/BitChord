@@ -255,7 +255,10 @@ fun Song.matchesSearch(query: String): Boolean =
         albumName?.contains(query, ignoreCase = true) == true
 
 /** A device folder's running order, per the sort its top bar menu picked. */
-fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> = when (order) {
+fun List<Song>.sortedForLibrary(
+    order: LocalMusicSort,
+    playCounts: Map<String, Int> = emptyMap(),
+): List<Song> = when (order) {
     LocalMusicSort.TITLE_ASC -> sortedByTitle()
     LocalMusicSort.TITLE_DESC -> sortedWith(compareByDescending<Song> { it.title.lowercase(Locale.ROOT) })
     LocalMusicSort.DATE_ADDED -> sortedWith(
@@ -266,6 +269,18 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> = when (order
         compareByDescending<Song> { it.localDateModifiedSeconds ?: Long.MIN_VALUE }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
     )
+    // Unplayed tracks are left in the order they came, behind the played ones,
+    // rather than shuffled together at zero.
+    LocalMusicSort.MOST_PLAYED -> if (playCounts.isEmpty()) {
+        this
+    } else {
+        withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<Song>> { (_, song) -> playCounts[song.videoId] ?: 0 }
+                    .thenBy { (position, _) -> position },
+            )
+            .map { it.value }
+    }
 }
 
 private fun List<Song>.sortedByTitle(): List<Song> =
