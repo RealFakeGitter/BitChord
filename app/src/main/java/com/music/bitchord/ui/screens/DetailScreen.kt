@@ -139,8 +139,10 @@ import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.matchesSearch
 import com.music.bitchord.data.orderKey
+import com.music.bitchord.data.sortedByCustomOrder
 import com.music.bitchord.data.sortedForLibrary
 import com.music.bitchord.data.stats.ListeningStats
+import com.music.bitchord.data.settings.LibraryViewType
 import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.data.useTrackTags
 import com.music.bitchord.ui.components.CoverPlaceholder
@@ -403,16 +405,20 @@ fun DetailScreen(
     val customOrder = detailCustomOrders[page.browseId]
     val songs = remember(rawSongs, songSort, folderSort, playCounts, customOrder) {
         if (folderSort != null) {
-            rawSongs.sortedForLibrary(folderSort, playCounts)
+            rawSongs.sortedForLibrary(folderSort, playCounts, customOrder)
         } else {
             rawSongs.sortedForDetail(songSort, playCounts, customOrder)
         }
     }
-    // A custom order is a playlist's own arrangement: the rows are dragged on
-    // the page itself and kept per page (see [AppSettings.detailCustomOrders]).
+    // A custom order is one the user dragged into place on the page itself and
+    // kept per page (see [AppSettings.detailCustomOrders]): a playlist, where
+    // the running order is the user's own, and a device folder's Songs list.
     // Albums keep the release's running order and never offer it.
-    val customMode = songSort == SongSort.CUSTOM && folderSort == null &&
-        page.type == BrowseType.PLAYLIST
+    val customMode = if (folderSort != null) {
+        folderSort == LocalMusicSort.CUSTOM
+    } else {
+        songSort == SongSort.CUSTOM && page.type == BrowseType.PLAYLIST
+    }
     // Held locally while the page is up so a drag moves rows as the finger
     // does; synced from the sorted list whenever that changes underneath (page
     // loaded, order saved, another sort picked).
@@ -882,6 +888,25 @@ fun DetailScreen(
                         onSongClick = onSongClick,
                         onSongLongPress = onSongLongPress,
                         onSongSwipe = onSongSwipe,
+                        // Dragging a folder's rows works the same way as a
+                        // playlist's: only on the Songs list (not the grid),
+                        // and only while the whole list is standing.
+                        songDrag = if (
+                            canDragRows &&
+                            folderState.tab == LocalFolderTab.SONGS &&
+                            folder.viewType == LibraryViewType.LIST
+                        ) {
+                            LocalFolderDrag(
+                                rowKeys = rowKeys,
+                                heldRowKey = heldRowKey,
+                                dragOffset = dragOffset,
+                                startDrag = startDrag,
+                                dragBy = dragBy,
+                                endDrag = endDrag,
+                            )
+                        } else {
+                            null
+                        },
                     )
                 } else if (isArtist) {
                     // An artist's full song list would bury the album shelves, so
@@ -1500,18 +1525,7 @@ internal fun List<Song>.sortedForDetail(
     SongSort.DEFAULT -> this
     // The order the user dragged the playlist into. Tracks not yet placed —
     // added since, or never seen — keep their running order at the foot.
-    SongSort.CUSTOM -> if (customOrder.isNullOrEmpty()) {
-        this
-    } else {
-        val rank = HashMap<String, Int>(customOrder.size)
-        customOrder.forEachIndexed { index, key -> rank.putIfAbsent(key, index) }
-        withIndex()
-            .sortedWith(
-                compareBy<IndexedValue<Song>> { (_, song) -> rank[song.orderKey] ?: Int.MAX_VALUE }
-                    .thenBy { (position, _) -> position },
-            )
-            .map { it.value }
-    }
+    SongSort.CUSTOM -> sortedByCustomOrder(customOrder)
     // Most-known listens first. Ties, and tracks never played, keep the order
     // they were already in rather than being shuffled at zero.
     SongSort.MOST_PLAYED -> if (playCounts.isEmpty()) {

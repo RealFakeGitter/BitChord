@@ -1,41 +1,39 @@
-# BitChord Majic 1.11.8
+# BitChord Majic 1.11.9
 
-Two new ways to sort a playlist: by how often you play each song, and in
-whatever order you drag the songs into.
+Custom drag order now also works on Downloads and the other device folders,
+not only on playlists.
 
-## Most played
+## Downloads and device folders
 
-- New "Most played" sort in the sort menu of playlists, albums, downloads and
-  local music pages.
-- Songs are ranked by all-time play count from your listening history on this
-  device (including synced peer history), highest first.
-- Songs you haven't played yet, and songs tied on plays, keep their original
-  order, so the list only reorders when the counts differ.
+- The sort menu of Downloads, Local music and every other device folder now
+  offers "Custom order", alongside the existing title, date and most-played
+  orders.
+- On the Songs tab in list view, every row carries a drag handle: hold it and
+  drag the track up or down to rearrange the folder's Song list. Dragging near
+  the top or bottom edge auto-scrolls the list.
+- Your folder order is saved per folder and restored when you reopen the page
+  or restart the app. Newly added files appear at the bottom until you drag
+  them into place.
+- Choosing "Custom order" while a folder is in grid view switches it back to
+  the list view so the drag handles are available.
+- The folder's own files and other tabs (Artists, Albums, Playlists, Folders)
+  are left untouched; only the order the Songs tab lists and plays them in
+  changes.
 
-## Custom order
+## Also in this release
 
-- New "Custom order" sort on playlists. While it is active, every song row
-  shows a drag handle on the right: hold the handle and drag a song up or down
-  to put it where you want. Lists scroll automatically when you drag near the
-  top or bottom edge.
-- Your order is saved per playlist and restored when you open the page again
-  or restart the app.
-- Songs added to the playlist later appear at the bottom until you drag them
-  into place. The custom order only changes how the list is displayed; the
-  playlist itself and its playback queue are untouched unless you start
-  playing from the sorted list.
-
-## Carries over from 1.11.7
-
-- Bluetooth auto-resume starts playback with the app closed.
-- Home-screen widget play/pause state.
-- Changeable download folder, separate `com.majic.bitchord` app id and its own
-  signing key, keeping the existing library, playlists and download folder.
+- "Most played" sort ranks a page's songs by all-time play count from the
+  listening history on this device.
+- "Custom order" on playlists, with drag handles and per-playlist saved order
+  (from 1.11.8).
+- Carries over Bluetooth auto-resume, widget play/pause state, changeable
+  download folder and the separate `com.majic.bitchord` app id and signing
+  key, keeping the existing library, playlists and download folder.
 
 ## Build
 
 - AGP 8.13.2, Gradle 8.14.3, compileSdk 37, R8 8.13.23.
-- `versionCode` 52, `versionName` 1.11.8-majic.
+- `versionCode` 53, `versionName` 1.11.9-majic.
 
 ## Downloads
 

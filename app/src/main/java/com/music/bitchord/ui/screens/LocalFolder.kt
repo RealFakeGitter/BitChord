@@ -3,6 +3,7 @@ package com.music.bitchord.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileUpload
@@ -46,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
@@ -221,6 +227,22 @@ class LocalFolderState {
 }
 
 /**
+ * What the Songs list of a folder needs to be dragged into a custom order:
+ * the stable row keys, the drag state, and the callbacks the page's drag
+ * tracker owns. Null unless the folder is in [LocalMusicSort.CUSTOM] on its
+ * Songs tab in list view with no filter hiding rows.
+ */
+@Stable
+class LocalFolderDrag(
+    val rowKeys: List<String>,
+    val heldRowKey: State<String?>,
+    val dragOffset: State<Float>,
+    val startDrag: (String) -> Unit,
+    val dragBy: (Float) -> Unit,
+    val endDrag: () -> Unit,
+)
+
+/**
  * The Artists or Albums tab's entries, narrowed by [query]; empty on Songs,
  * which lists the page's own filtered tracks.
  *
@@ -268,6 +290,7 @@ internal fun LazyListScope.localFolderItems(
     onSongClick: (List<Song>, Int) -> Unit,
     onSongLongPress: (Song) -> Unit,
     onSongSwipe: (Song) -> Unit,
+    songDrag: LocalFolderDrag? = null,
 ) {
     val tabs = folder.tabs
     item(key = "folder-tabs") {
@@ -343,7 +366,46 @@ internal fun LazyListScope.localFolderItems(
                 )
             }
         } else {
-            itemsIndexed(songs, key = { index, song -> "song-${song.videoId}-$index" }) { index, song ->
+            // While a custom order is active the row is tagged with the track
+            // and carries a drag handle, exactly as a playlist row does.
+            itemsIndexed(
+                songs,
+                key = { index, song ->
+                    songDrag?.rowKeys?.getOrNull(index) ?: "song-${song.videoId}-$index"
+                },
+            ) { index, song ->
+                val activeDrag = songDrag
+                val rowKey = activeDrag?.rowKeys?.getOrNull(index)
+                val dragging = rowKey != null && activeDrag != null &&
+                    activeDrag.heldRowKey.value == rowKey
+                val dragHandle: (@Composable () -> Unit)? = if (rowKey != null && activeDrag != null) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.DragHandle,
+                            contentDescription = stringResource(R.string.drag_to_reorder),
+                            tint = palette.onBackgroundVariant,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .pointerInput(rowKey) {
+                                    detectDragGestures(
+                                        onDragStart = { activeDrag.startDrag(rowKey) },
+                                        onDragEnd = activeDrag.endDrag,
+                                        onDragCancel = activeDrag.endDrag,
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            activeDrag.dragBy(amount.y)
+                                        },
+                                    )
+                                }
+                                .padding(10.dp),
+                        )
+                    }
+                } else {
+                    null
+                }
+                val downloadButton: (@Composable () -> Unit)? = folder.onDownload?.let { download ->
+                    { RowDownloadButton(song, palette) { download(listOf(song)) } }
+                }
                 SongRow(
                     song = song,
                     selected = song.videoId in state.selectedIds,
@@ -359,9 +421,24 @@ internal fun LazyListScope.localFolderItems(
                     onLongPress = { songHold(song) },
                     onMore = { onSongLongPress(song) },
                     onSwipeToQueue = { onSongSwipe(song) },
-                    trailing = folder.onDownload?.let { download ->
-                        { RowDownloadButton(song, palette) { download(listOf(song)) } }
+                    trailing = when {
+                        dragHandle != null && downloadButton != null -> {
+                            {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    downloadButton()
+                                    dragHandle()
+                                }
+                            }
+                        }
+                        dragHandle != null -> dragHandle
+                        else -> downloadButton
                     },
+                    modifier = Modifier
+                        .zIndex(if (dragging) 1f else 0f)
+                        .background(if (dragging) palette.background else Color.Transparent)
+                        .graphicsLayer {
+                            translationY = if (dragging) activeDrag?.dragOffset?.value ?: 0f else 0f
+                        },
                 )
                 if (index < songs.lastIndex) FolderDivider(palette)
             }
@@ -962,4 +1039,5 @@ internal fun LocalMusicSort.localizedLabel(): String = when (this) {
     LocalMusicSort.DATE_ADDED -> stringResource(R.string.sort_date_added)
     LocalMusicSort.DATE_MODIFIED -> stringResource(R.string.sort_date_modified)
     LocalMusicSort.MOST_PLAYED -> stringResource(R.string.sort_most_played)
+    LocalMusicSort.CUSTOM -> stringResource(R.string.sort_custom)
 }

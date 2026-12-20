@@ -5942,6 +5942,12 @@ private fun BitChordApp(
                 onSort = { option ->
                     if (downloadsFolder) AppSettings.setDownloadedMusicSort(option)
                     else AppSettings.setLocalMusicSort(option)
+                    // Dragging only exists on a list; picking Custom in the
+                    // grid reading turns it back to list so the handles show.
+                    if (option == LocalMusicSort.CUSTOM && viewType == LibraryViewType.GRID) {
+                        if (downloadsFolder) AppSettings.setDownloadedMusicViewType(LibraryViewType.LIST)
+                        else AppSettings.setLocalMusicViewType(LibraryViewType.LIST)
+                    }
                     folderMenuOpen = false
                 },
                 onToggleViewType = {

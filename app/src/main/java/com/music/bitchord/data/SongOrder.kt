@@ -14,3 +14,21 @@ import com.music.bitchord.data.model.Song
  */
 val Song.orderKey: String
     get() = setVideoId ?: localUri ?: videoId
+
+/**
+ * This list in the order the user dragged it into, named by [orderKey].
+ * Tracks missing from [customOrder] — added since, or never seen — keep
+ * their running order at the foot. An absent or empty order leaves the list
+ * exactly as it came.
+ */
+fun List<Song>.sortedByCustomOrder(customOrder: List<String>?): List<Song> {
+    if (customOrder.isNullOrEmpty()) return this
+    val rank = HashMap<String, Int>(customOrder.size)
+    customOrder.forEachIndexed { index, key -> rank.putIfAbsent(key, index) }
+    return withIndex()
+        .sortedWith(
+            compareBy<IndexedValue<Song>> { (_, song) -> rank[song.orderKey] ?: Int.MAX_VALUE }
+                .thenBy { (position, _) -> position },
+        )
+        .map { it.value }
+}

@@ -170,6 +170,13 @@ enum class LocalMusicSort {
 
     /** Most played first, ranked by the local listening stats' play counts. */
     MOST_PLAYED,
+
+    /**
+     * The user's own order, dragged into place on a folder's Songs list and
+     * kept per folder in [AppSettings.detailCustomOrders]. Tracks not yet
+     * placed keep their running order at the foot.
+     */
+    CUSTOM,
 }
 
 /**

@@ -258,7 +258,9 @@ fun Song.matchesSearch(query: String): Boolean =
 fun List<Song>.sortedForLibrary(
     order: LocalMusicSort,
     playCounts: Map<String, Int> = emptyMap(),
+    customOrder: List<String>? = null,
 ): List<Song> = when (order) {
+    LocalMusicSort.CUSTOM -> sortedByCustomOrder(customOrder)
     LocalMusicSort.TITLE_ASC -> sortedByTitle()
     LocalMusicSort.TITLE_DESC -> sortedWith(compareByDescending<Song> { it.title.lowercase(Locale.ROOT) })
     LocalMusicSort.DATE_ADDED -> sortedWith(
