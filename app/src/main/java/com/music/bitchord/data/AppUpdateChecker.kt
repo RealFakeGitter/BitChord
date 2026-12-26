@@ -75,8 +75,11 @@ object AppUpdateChecker {
     @Volatile
     private var activeCall: Call? = null
 
+    // Majic is its own sideloaded release line (RealFakeGitter/BitChord):
+    // pointing this at upstream would offer official BitChord builds, whose
+    // version numbers advance independently of Majic's.
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/kushagrasinghx/BitChord/releases/latest"
+        "https://api.github.com/repos/RealFakeGitter/BitChord/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -185,11 +188,21 @@ object AppUpdateChecker {
             .orEmpty()
 
         supportedAbis.forEach { abi ->
-            apks.firstOrNull { it.name.substringBeforeLast('.').endsWith("_$abi", ignoreCase = true) }
-                ?.let { return it }
+            apks.firstOrNull { asset ->
+                val stem = asset.name.substringBeforeLast('.')
+                // Upstream names splits BitChord-v1.12_arm64-v8a.apk; Majic's
+                // workflow names them app-prod-arm64-v8a-release.apk.
+                stem.endsWith("_$abi", ignoreCase = true) ||
+                    stem.endsWith("-$abi-release", ignoreCase = true) ||
+                    stem.endsWith("-$abi", ignoreCase = true)
+            }?.let { return it }
         }
         return apks.firstOrNull { asset ->
-            asset.name.substringBeforeLast('.').substringAfter(prefix).none { it == '_' }
+            val remainder = asset.name.substringBeforeLast('.')
+                .substring(prefix.length)
+            remainder.equals("universal-release", ignoreCase = true) ||
+                remainder.equals("universal", ignoreCase = true) ||
+                remainder.none { it == '_' || it == '-' }
         }
     }
 

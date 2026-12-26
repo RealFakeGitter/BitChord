@@ -43,6 +43,26 @@ class UpdateAssetSelectionTest {
     }
 
     @Test
+    fun `majic release assets pick the matching ABI and universal fallback`() {
+        val majicRelease = Json.parseToJsonElement(
+            """
+            {"assets":[
+              {"name":"app-prod-armeabi-v7a-release.apk","browser_download_url":"https://x/m-arm","state":"uploaded","digest":"sha256:${"a".repeat(64)}","size":40},
+              {"name":"app-prod-arm64-v8a-release.apk","browser_download_url":"https://x/m-arm64","state":"uploaded","digest":"sha256:${"b".repeat(64)}","size":47},
+              {"name":"app-prod-universal-release.apk","browser_download_url":"https://x/m-universal","state":"uploaded","digest":"sha256:${"c".repeat(64)}","size":85},
+              {"name":"app-prod-x86_64-release.apk","browser_download_url":"https://x/m-x86","state":"uploaded","digest":"sha256:${"d".repeat(64)}","size":49}
+            ]}
+            """.trimIndent(),
+        ).jsonObject
+        val arm64 = AppUpdateChecker.selectUpdateApk(majicRelease, listOf("arm64-v8a", "armeabi-v7a"), "app-prod-")
+        assertEquals("app-prod-arm64-v8a-release.apk", arm64?.name)
+        assertEquals("https://x/m-arm64", arm64?.url)
+        val universal = AppUpdateChecker.selectUpdateApk(majicRelease, listOf("riscv64"), "app-prod-")
+        assertEquals("app-prod-universal-release.apk", universal?.name)
+        assertNull(AppUpdateChecker.selectUpdateApk(majicRelease, listOf("arm64-v8a"), "BitChord-"))
+    }
+
+    @Test
     fun `a different or unreadable package is refused, never thrown`() {
         assertEquals(true, AppUpdateChecker.isExpectedPackage("com.music.bitchord", "com.music.bitchord"))
         // A dev build offered the release APK.
